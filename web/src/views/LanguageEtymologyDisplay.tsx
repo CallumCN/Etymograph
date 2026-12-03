@@ -301,7 +301,20 @@ export default function LanguageEtymologyDisplay({
   // comment on FLOW_FILL above for why that distinction matters.
   const bands = useMemo(() => {
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-    const legsByAncestor = new Map<string, string[]>();
+
+    interface Leg {
+      ancestorId: string;
+      descId: string;
+      ax0: number;
+      ax1: number;
+      ay: number;
+      dy: number;
+      midY: number;
+      tx0: number;
+      tx1: number;
+    }
+    const legs: Leg[] = [];
+
     edges.forEach((e) => {
       const anc = byId[e.ancestorId];
       const desc = byId[e.descendantId];
@@ -317,13 +330,43 @@ export default function LanguageEtymologyDisplay({
       ranges.forEach((r) => {
         const tx0 = offsets ? descLeft + offsets[Math.max(0, Math.min(r.start, offsets.length - 1))] : desc.x - desc.width / 2;
         const tx1 = offsets ? descLeft + offsets[Math.max(0, Math.min(r.end, offsets.length - 1))] : desc.x + desc.width / 2;
-        const leg = `M${ax0},${ay} C${ax0},${midY} ${tx0},${midY} ${tx0},${dy} L${tx1},${dy} C${tx1},${midY} ${ax1},${midY} ${ax1},${ay} Z`;
-        const list = legsByAncestor.get(e.ancestorId) || [];
-        list.push(leg);
-        legsByAncestor.set(e.ancestorId, list);
+        legs.push({ ancestorId: e.ancestorId, descId: e.descendantId, ax0, ax1, ay, dy, midY, tx0, tx1 });
       });
     });
-    return [...legsByAncestor.entries()].map(([ancestorId, legs]) => ({ key: ancestorId, d: legs.join(' ') }));
+
+    // Snap the leftmost incoming flow's left edge, and the rightmost's
+    // right edge, to the descendant box's actual edges — so a word's
+    // incoming flows collectively span its full width even when the
+    // underlying grapheme ranges don't literally start/end at 0/length.
+    const legsByDesc = new Map<string, Leg[]>();
+    legs.forEach((leg) => {
+      const list = legsByDesc.get(leg.descId) || [];
+      list.push(leg);
+      legsByDesc.set(leg.descId, list);
+    });
+    legsByDesc.forEach((descLegs, descId) => {
+      const desc = byId[descId];
+      if (!desc) return;
+      const leftEdge = desc.x - desc.width / 2;
+      const rightEdge = desc.x + desc.width / 2;
+      let leftmost = descLegs[0];
+      let rightmost = descLegs[0];
+      descLegs.forEach((leg) => {
+        if (leg.tx0 < leftmost.tx0) leftmost = leg;
+        if (leg.tx1 > rightmost.tx1) rightmost = leg;
+      });
+      leftmost.tx0 = leftEdge;
+      rightmost.tx1 = rightEdge;
+    });
+
+    const legsByAncestor = new Map<string, string[]>();
+    legs.forEach((leg) => {
+      const d = `M${leg.ax0},${leg.ay} C${leg.ax0},${leg.midY} ${leg.tx0},${leg.midY} ${leg.tx0},${leg.dy} L${leg.tx1},${leg.dy} C${leg.tx1},${leg.midY} ${leg.ax1},${leg.midY} ${leg.ax1},${leg.ay} Z`;
+      const list = legsByAncestor.get(leg.ancestorId) || [];
+      list.push(d);
+      legsByAncestor.set(leg.ancestorId, list);
+    });
+    return [...legsByAncestor.entries()].map(([ancestorId, ds]) => ({ key: ancestorId, d: ds.join(' ') }));
   }, [nodes, edges, charOffsetsById]);
 
   return (
