@@ -3,14 +3,19 @@ import { supabase } from '../lib/supabase';
 import { navigate } from '../lib/router';
 import type { Display, Etymology, Lexeme } from '../types';
 
-// Word boxes and flow bands share this exact fill — the point is that a
-// box reads as a continuation of its flows, not a distinct shape dropped
-// on top of them (the original app's fluvial view worked the same way:
-// one shared "normal" fill for both). Bands are fully opaque for the same
-// reason in reverse: two overlapping semi-transparent bands would visibly
-// darken where they cross, which reads as the colors "adding" together.
-const FLOW_FILL = 'var(--blue-pale)';
-const FLOW_STROKE = 'var(--blue-light)';
+// Word boxes and flow bands share this exact fill with no stroke, so a box
+// reads as a continuation of its flows rather than a distinct shape on top
+// of them — matching the original app's fluvial view, which used one
+// semi-transparent "normal" fill for both, stroke: none.
+//
+// Each ancestor's outgoing flows (one per character range per descendant)
+// are combined into a SINGLE <path> with fill-rule: nonzero, exactly like
+// the original's buildPath — that's what makes overlapping flows from the
+// same word render as one flat region instead of stacking. Separate
+// ancestors stay separate <path> elements, so where two different words'
+// flows actually cross, the semi-transparent fill legitimately doubles up
+// and reads darker — additive between words, flat within one word.
+const FLOW_FILL = 'rgba(47, 95, 168, 0.22)';
 
 function fitToContent(nodeList: GraphNode[]): { tx: number; ty: number; scale: number } {
   if (!nodeList.length) return { tx: 0, ty: 0, scale: 1 };
@@ -291,31 +296,34 @@ export default function LanguageEtymologyDisplay({
     setScale(fit.scale);
   }
 
+  // One combined path per ancestor (fill-rule: nonzero merges every leg
+  // into a single flat region), not one path per edge/range — see the
+  // comment on FLOW_FILL above for why that distinction matters.
   const bands = useMemo(() => {
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-    const out: { key: string; d: string }[] = [];
-    edges.forEach((e, i) => {
+    const legsByAncestor = new Map<string, string[]>();
+    edges.forEach((e) => {
       const anc = byId[e.ancestorId];
       const desc = byId[e.descendantId];
       if (!anc || !desc) return;
       const ranges = e.ranges && e.ranges.length ? e.ranges : [{ start: 0, end: desc.form.length }];
       const offsets = charOffsetsById[desc.id];
-      ranges.forEach((r, j) => {
-        const descLeft = desc.x - desc.width / 2 + NODE_PAD_X;
+      const ax0 = anc.x - anc.width / 2;
+      const ax1 = anc.x + anc.width / 2;
+      const ay = anc.y + anc.height / 2;
+      const dy = desc.y - desc.height / 2;
+      const midY = (ay + dy) / 2;
+      const descLeft = desc.x - desc.width / 2 + NODE_PAD_X;
+      ranges.forEach((r) => {
         const tx0 = offsets ? descLeft + offsets[Math.max(0, Math.min(r.start, offsets.length - 1))] : desc.x - desc.width / 2;
         const tx1 = offsets ? descLeft + offsets[Math.max(0, Math.min(r.end, offsets.length - 1))] : desc.x + desc.width / 2;
-        const ax0 = anc.x - anc.width / 2;
-        const ax1 = anc.x + anc.width / 2;
-        const ay = anc.y + anc.height / 2;
-        const dy = desc.y - desc.height / 2;
-        const midY = (ay + dy) / 2;
-        out.push({
-          key: `${i}-${j}`,
-          d: `M${ax0},${ay} C${ax0},${midY} ${tx0},${midY} ${tx0},${dy} L${tx1},${dy} C${tx1},${midY} ${ax1},${midY} ${ax1},${ay} Z`,
-        });
+        const leg = `M${ax0},${ay} C${ax0},${midY} ${tx0},${midY} ${tx0},${dy} L${tx1},${dy} C${tx1},${midY} ${ax1},${midY} ${ax1},${ay} Z`;
+        const list = legsByAncestor.get(e.ancestorId) || [];
+        list.push(leg);
+        legsByAncestor.set(e.ancestorId, list);
       });
     });
-    return out;
+    return [...legsByAncestor.entries()].map(([ancestorId, legs]) => ({ key: ancestorId, d: legs.join(' ') }));
   }, [nodes, edges, charOffsetsById]);
 
   return (
@@ -350,7 +358,7 @@ export default function LanguageEtymologyDisplay({
         )}
         <g transform={`translate(${tx},${ty}) scale(${scale})`}>
           {bands.map((b) => (
-            <path key={b.key} d={b.d} fill={FLOW_FILL} stroke="none" />
+            <path key={b.key} d={b.d} fill={FLOW_FILL} fillRule="nonzero" stroke="none" />
           ))}
           {nodes.map((n) => (
             <g
@@ -359,7 +367,7 @@ export default function LanguageEtymologyDisplay({
               onMouseDown={(e) => onNodeDown(e, n)}
               style={{ cursor: canEdit ? 'grab' : 'pointer' }}
             >
-              <rect width={n.width} height={n.height} fill={FLOW_FILL} stroke={FLOW_STROKE} strokeWidth={1} />
+              <rect width={n.width} height={n.height} fill={FLOW_FILL} stroke="none" />
               <text x={n.width / 2} y={n.height / 2 + 5} textAnchor="middle" fontSize={13} fontFamily="Cormorant Garamond, serif" fill="var(--ink)">
                 {n.form}
               </text>
