@@ -94,7 +94,36 @@ export default function LanguageEtymologyDisplay({
   const [ty, setTy] = useState(0);
   const [scale, setScale] = useState(1);
   const panRef = useRef<{ startX: number; startY: number; startTx: number; startTy: number } | null>(null);
-  const dragRef = useRef<{ id: string; offsetX: number; offsetY: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    id: string;
+    offsetX: number;
+    offsetY: number;
+    startY: number;
+    snapshot: Map<string, { x: number; y: number }>;
+    moved: boolean;
+  } | null>(null);
+
+  // Deduped ancestor/descendant adjacency, derived from the etymology
+  // edges — a (ancestor, descendant) pair can appear more than once (one
+  // row per grapheme range), so this collapses that to one edge per pair
+  // for the level-cascade logic below.
+  const relations = useMemo(() => {
+    const parentsOf = new Map<string, string[]>();
+    const childrenOf = new Map<string, string[]>();
+    const seen = new Set<string>();
+    edges.forEach((e) => {
+      const key = `${e.descendantId}>${e.ancestorId}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const p = parentsOf.get(e.descendantId) || [];
+      p.push(e.ancestorId);
+      parentsOf.set(e.descendantId, p);
+      const c = childrenOf.get(e.ancestorId) || [];
+      c.push(e.descendantId);
+      childrenOf.set(e.ancestorId, c);
+    });
+    return { parentsOf, childrenOf };
+  }, [edges]);
 
   useEffect(() => {
     let active = true;
@@ -246,20 +275,33 @@ export default function LanguageEtymologyDisplay({
       return;
     }
     const w = toWorld(e.clientX, e.clientY);
-    dragRef.current = { id: n.id, offsetX: w.x - n.x, offsetY: w.y - n.y, moved: false };
+    const snapshot = new Map(nodes.filter((x) => x.id !== n.id).map((x) => [x.id, { x: x.x, y: x.y }]));
+    dragRef.current = { id: n.id, offsetX: w.x - n.x, offsetY: w.y - n.y, startY: n.y, snapshot, moved: false };
   }
 
   function onBackgroundDown(e: React.MouseEvent) {
     panRef.current = { startX: e.clientX, startY: e.clientY, startTx: tx, startTy: ty };
   }
 
+  // Mirrors the original's drag preview: X follows the cursor freely, Y
+  // snaps to the nearest full row relative to where the node started. Every
+  // frame resets every OTHER node to its drag-start position before
+  // re-applying cascades for the node's CURRENT y — so cascades never
+  // accumulate across frames, and moving back undoes them cleanly.
   function onSvgMouseMove(e: React.MouseEvent<SVGSVGElement>) {
     if (dragRef.current) {
+      const d = dragRef.current;
+      d.moved = true;
       const w = toWorld(e.clientX, e.clientY);
-      dragRef.current.moved = true;
-      const id = dragRef.current.id;
-      const { offsetX, offsetY } = dragRef.current;
-      setNodes((prev) => prev.map((n) => (n.id === id ? { ...n, x: w.x - offsetX, y: w.y - offsetY } : n)));
+      const newX = w.x - d.offsetX;
+      const unsnappedY = w.y - d.offsetY;
+      const newY = d.startY + Math.round((unsnappedY - d.startY) / ROW_HEIGHT) * ROW_HEIGHT;
+
+      const working = new Map(d.snapshot);
+      working.set(d.id, { x: newX, y: newY });
+      cascadeFrom(d.id, newY, working);
+
+      setNodes((prev) => prev.map((n) => (working.has(n.id) ? { ...n, x: working.get(n.id)!.x, y: working.get(n.id)!.y } : n)));
     } else if (panRef.current) {
       const { startX, startY, startTx, startTy } = panRef.current;
       setTx(startTx + (e.clientX - startX));
@@ -271,10 +313,124 @@ export default function LanguageEtymologyDisplay({
     if (dragRef.current) {
       const { id, moved } = dragRef.current;
       dragRef.current = null;
-      if (moved) persistPositions(nodes);
-      else navigate(`/lexemes/${id}`);
+      if (moved) {
+        setNodes((current) => {
+          const working = new Map(current.map((n) => [n.id, { x: n.x, y: n.y }]));
+          cascadeFrom(id, working.get(id)!.y, working);
+          resolveXCollisions(working, current);
+          const finalized = current.map((n) => ({ ...n, x: working.get(n.id)!.x, y: working.get(n.id)!.y }));
+          persistPositions(finalized);
+          return finalized;
+        });
+      } else {
+        navigate(`/lexemes/${id}`);
+      }
     }
     panRef.current = null;
+  }
+
+  // Pushes descendants down (and/or ancestors up, independently) through
+  // `working` until the constraint "ancestor above descendant" holds again
+  // for everything reachable from `id` — exactly the original's
+  // previewDown/previewUp during drag and cascadeDown/cascadeUp on drop,
+  // unified since both do the same thing to the same kind of position map.
+  function cascadeFrom(id: string, y: number, working: Map<string, { x: number; y: number }>) {
+    const { parentsOf, childrenOf } = relations;
+    const total = working.size;
+
+    const childYs = (childrenOf.get(id) || []).map((c) => working.get(c)?.y).filter((v): v is number => v !== undefined);
+    const parentYs = (parentsOf.get(id) || []).map((p) => working.get(p)?.y).filter((v): v is number => v !== undefined);
+    const highestChildY = childYs.length ? Math.min(...childYs) : Infinity;
+    const lowestParentY = parentYs.length ? Math.max(...parentYs) : -Infinity;
+
+    if (y >= highestChildY) {
+      const visits = new Map<string, number>();
+      const pushDown = (nodeId: string) => {
+        const myY = working.get(nodeId)?.y;
+        if (myY === undefined) return;
+        (childrenOf.get(nodeId) || []).forEach((cid) => {
+          if (!working.has(cid)) return;
+          visits.set(cid, (visits.get(cid) || 0) + 1);
+          if (visits.get(cid)! > total) return;
+          const c = working.get(cid)!;
+          if (c.y <= myY) working.set(cid, { x: c.x, y: myY + ROW_HEIGHT });
+          pushDown(cid);
+        });
+      };
+      pushDown(id);
+    }
+    if (y <= lowestParentY) {
+      const visits = new Map<string, number>();
+      const pushUp = (nodeId: string) => {
+        const myY = working.get(nodeId)?.y;
+        if (myY === undefined) return;
+        (parentsOf.get(nodeId) || []).forEach((pid) => {
+          if (!working.has(pid)) return;
+          visits.set(pid, (visits.get(pid) || 0) + 1);
+          if (visits.get(pid)! > total) return;
+          const p = working.get(pid)!;
+          if (p.y >= myY) working.set(pid, { x: p.x, y: myY - ROW_HEIGHT });
+          pushUp(pid);
+        });
+      };
+      pushUp(id);
+    }
+  }
+
+  // Groups nodes sharing a row, finds contiguous overlapping runs, and
+  // spreads each run out symmetrically around its own span — same sweep
+  // the original used, so dropping a node into a crowded row makes room
+  // instead of leaving it stacked on its new neighbors.
+  function resolveXCollisions(working: Map<string, { x: number; y: number }>, nodeList: GraphNode[]) {
+    const PAD = NODE_GAP / 2;
+    const widthById = new Map(nodeList.map((n) => [n.id, n.width]));
+    const left = (id: string) => working.get(id)!.x - widthById.get(id)! / 2 - PAD;
+    const right = (id: string) => working.get(id)!.x + widthById.get(id)! / 2 + PAD;
+    const span = (id: string) => right(id) - left(id);
+
+    const byRow = new Map<number, string[]>();
+    nodeList.forEach((n) => {
+      const row = Math.round(working.get(n.id)!.y);
+      const list = byRow.get(row) || [];
+      list.push(n.id);
+      byRow.set(row, list);
+    });
+
+    byRow.forEach((rowIds) => {
+      if (rowIds.length < 2) return;
+      for (let pass = 0; pass < 20; pass++) {
+        rowIds.sort((a, b) => working.get(a)!.x - working.get(b)!.x);
+        const groups: string[][] = [];
+        let group = [rowIds[0]];
+        let groupRight = right(rowIds[0]);
+        for (let i = 1; i < rowIds.length; i++) {
+          const id = rowIds[i];
+          if (left(id) < groupRight) {
+            group.push(id);
+            groupRight = Math.max(groupRight, right(id));
+          } else {
+            if (group.length > 1) groups.push([...group]);
+            group = [id];
+            groupRight = right(id);
+          }
+        }
+        if (group.length > 1) groups.push(group);
+        if (!groups.length) break;
+
+        groups.forEach((grp) => {
+          const totalNeeded = grp.reduce((s, id) => s + span(id), 0);
+          const spanLeft = Math.min(...grp.map(left));
+          const spanRight = Math.max(...grp.map(right));
+          const overflow = Math.max(0, totalNeeded - (spanRight - spanLeft));
+          let cursor = spanLeft - overflow / 2;
+          grp.forEach((id) => {
+            const newX = cursor + PAD + widthById.get(id)! / 2;
+            working.set(id, { x: newX, y: working.get(id)!.y });
+            cursor += span(id);
+          });
+        });
+      }
+    });
   }
 
   function onWheel(e: React.WheelEvent<SVGSVGElement>) {

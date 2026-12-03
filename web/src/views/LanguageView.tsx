@@ -547,7 +547,9 @@ export default function LanguageView({ languageId, userId }: { languageId: strin
       {mainDisplays.etymology && (
         <div className="section">
           <div className="section-label">Etymology</div>
-          <LanguageEtymologyDisplay display={mainDisplays.etymology} languageId={languageId} canEdit={iCanGovern} />
+          {/* Preview only: zoomable/pannable, but rearranging (and the push/
+              cascade it triggers) is reserved for the full display page. */}
+          <LanguageEtymologyDisplay display={mainDisplays.etymology} languageId={languageId} canEdit={false} />
           <button className="btn secondary" style={{ marginTop: '0.5rem' }} onClick={() => navigate(`/displays/${mainDisplays.etymology!.id}`)}>
             Open display
           </button>
