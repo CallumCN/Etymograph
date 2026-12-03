@@ -90,8 +90,41 @@ export default function GenealogyDisplay({
   }
 
   if (!loaded) return <div className="hint">Loading…</div>;
-  if (!total) return <div className="hint">No lexemes yet.</div>;
-  if (!rows.length) return <div className="hint">No etymologies pointing outside this language yet — nothing to chart.</div>;
+
+  // The chart stays visible even with nothing to show — blank with no
+  // lexemes at all, or a single full-width "self" bar when the language
+  // has lexemes but none of them trace to an outside source yet.
+  if (!total) {
+    return (
+      <svg width={680} height={220}>
+        <text x={20} y={30} fontSize={11} fontFamily="DM Mono, monospace" fill="var(--ink)">
+          {language.name} — vocabulary composition
+        </text>
+      </svg>
+    );
+  }
+  if (!rows.length) {
+    return (
+      <svg width={680} height={220}>
+        <rect
+          x={20}
+          y={160}
+          width={640}
+          height={36}
+          fill="var(--grey-pale)"
+          stroke="#fff"
+          style={{ cursor: 'pointer' }}
+          onClick={() => navigate(`/languages/${language.id}`)}
+        />
+        <text x={24} y={153} fontSize={10} fontFamily="DM Mono, monospace" fill="var(--ink-mid)">
+          {language.name}
+        </text>
+        <text x={20} y={216} fontSize={11} fontFamily="DM Mono, monospace" fill="var(--ink)">
+          {language.name} — vocabulary composition
+        </text>
+      </svg>
+    );
+  }
 
   function toggle(id: string) {
     setChecked((prev) => {

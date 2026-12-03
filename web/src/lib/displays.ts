@@ -1,6 +1,13 @@
 import { supabase } from './supabase';
 import type { Display } from '../types';
 
+export function genealogyDisplayTitle(languageName: string) {
+  return `${languageName} language genealogy`;
+}
+export function etymologyDisplayTitle(languageName: string) {
+  return `${languageName} etymology`;
+}
+
 // "Open etymology display" / "Open genealogy display" finds the current
 // user's own display for that root if one exists, otherwise falls back to
 // any visible one, otherwise creates a new one owned by the current user.
@@ -45,9 +52,28 @@ export async function fetchMainDisplays(languageId: string): Promise<{ genealogy
 
 export async function createMainDisplaysForLanguage(languageId: string, languageName: string, ownerId: string, visibility: 'public' | 'private') {
   await supabase.from('displays').insert([
-    { kind: 'genealogy', title: `${languageName} — genealogy`, owner_id: ownerId, visibility, root_language_id: languageId, is_main: true },
-    { kind: 'etymology', title: `${languageName} — etymology`, owner_id: ownerId, visibility, root_language_id: languageId, is_main: true },
+    { kind: 'genealogy', title: genealogyDisplayTitle(languageName), owner_id: ownerId, visibility, root_language_id: languageId, is_main: true },
+    { kind: 'etymology', title: etymologyDisplayTitle(languageName), owner_id: ownerId, visibility, root_language_id: languageId, is_main: true },
   ]);
+}
+
+// Called whenever a language is renamed, so its two main displays (shown
+// under "My displays") don't go stale — always overwrites, even if an
+// owner had customized a main display's title, since the ask here is for
+// these specifically to track the language name automatically.
+export async function syncMainDisplayTitles(languageId: string, languageName: string) {
+  await supabase
+    .from('displays')
+    .update({ title: genealogyDisplayTitle(languageName) })
+    .eq('root_language_id', languageId)
+    .eq('kind', 'genealogy')
+    .eq('is_main', true);
+  await supabase
+    .from('displays')
+    .update({ title: etymologyDisplayTitle(languageName) })
+    .eq('root_language_id', languageId)
+    .eq('kind', 'etymology')
+    .eq('is_main', true);
 }
 
 export async function findOrCreateGenealogyDisplay(userId: string, languageId: string, languageName: string): Promise<Display> {
@@ -71,7 +97,7 @@ export async function findOrCreateGenealogyDisplay(userId: string, languageId: s
 
   const { data: created, error } = await supabase
     .from('displays')
-    .insert({ kind: 'genealogy', title: `${languageName} — genealogy`, owner_id: userId, root_language_id: languageId })
+    .insert({ kind: 'genealogy', title: genealogyDisplayTitle(languageName), owner_id: userId, root_language_id: languageId })
     .select()
     .single();
   if (error || !created) throw error || new Error('Could not create display.');

@@ -1,8 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { navigate } from '../lib/router';
-import { colorFor } from '../lib/colors';
 import type { Display, Etymology, Lexeme } from '../types';
+
+// Word boxes and flow bands share this exact fill — the point is that a
+// box reads as a continuation of its flows, not a distinct shape dropped
+// on top of them (the original app's fluvial view worked the same way:
+// one shared "normal" fill for both). Bands are fully opaque for the same
+// reason in reverse: two overlapping semi-transparent bands would visibly
+// darken where they cross, which reads as the colors "adding" together.
+const FLOW_FILL = 'var(--blue-pale)';
+const FLOW_STROKE = 'var(--blue-light)';
+
+function fitToContent(nodeList: GraphNode[]): { tx: number; ty: number; scale: number } {
+  if (!nodeList.length) return { tx: 0, ty: 0, scale: 1 };
+  const pad = 40;
+  const minX = Math.min(...nodeList.map((n) => n.x - n.width / 2)) - pad;
+  const maxX = Math.max(...nodeList.map((n) => n.x + n.width / 2)) + pad;
+  const minY = Math.min(...nodeList.map((n) => n.y - n.height / 2)) - pad;
+  const maxY = Math.max(...nodeList.map((n) => n.y + n.height / 2)) + pad;
+  const contentW = Math.max(1, maxX - minX);
+  const contentH = Math.max(1, maxY - minY);
+  const scale = Math.min(VIEW_W / contentW, VIEW_H / contentH, 2);
+  return {
+    scale,
+    tx: (VIEW_W - contentW * scale) / 2 - minX * scale,
+    ty: (VIEW_H - contentH * scale) / 2 - minY * scale,
+  };
+}
 
 interface RawNode {
   id: string;
@@ -189,6 +214,10 @@ export default function LanguageEtymologyDisplay({
     setCharOffsetsById(offsetsById);
     setNodes(built);
     setLoaded(true);
+    const fit = fitToContent(built);
+    setTx(fit.tx);
+    setTy(fit.ty);
+    setScale(fit.scale);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawNodes, edges, display.id]);
 
@@ -256,14 +285,15 @@ export default function LanguageEtymologyDisplay({
   }
 
   function recenter() {
-    setTx(0);
-    setTy(0);
-    setScale(1);
+    const fit = fitToContent(nodes);
+    setTx(fit.tx);
+    setTy(fit.ty);
+    setScale(fit.scale);
   }
 
   const bands = useMemo(() => {
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-    const out: { key: string; d: string; color: string }[] = [];
+    const out: { key: string; d: string }[] = [];
     edges.forEach((e, i) => {
       const anc = byId[e.ancestorId];
       const desc = byId[e.descendantId];
@@ -281,7 +311,6 @@ export default function LanguageEtymologyDisplay({
         const midY = (ay + dy) / 2;
         out.push({
           key: `${i}-${j}`,
-          color: colorFor(anc.languageId),
           d: `M${ax0},${ay} C${ax0},${midY} ${tx0},${midY} ${tx0},${dy} L${tx1},${dy} C${tx1},${midY} ${ax1},${midY} ${ax1},${ay} Z`,
         });
       });
@@ -321,7 +350,7 @@ export default function LanguageEtymologyDisplay({
         )}
         <g transform={`translate(${tx},${ty}) scale(${scale})`}>
           {bands.map((b) => (
-            <path key={b.key} d={b.d} fill={b.color} opacity={0.28} stroke="none" />
+            <path key={b.key} d={b.d} fill={FLOW_FILL} stroke="none" />
           ))}
           {nodes.map((n) => (
             <g
@@ -330,7 +359,7 @@ export default function LanguageEtymologyDisplay({
               onMouseDown={(e) => onNodeDown(e, n)}
               style={{ cursor: canEdit ? 'grab' : 'pointer' }}
             >
-              <rect width={n.width} height={n.height} fill="var(--paper)" stroke={colorFor(n.languageId)} strokeWidth={n.native ? 2 : 1.5} />
+              <rect width={n.width} height={n.height} fill={FLOW_FILL} stroke={FLOW_STROKE} strokeWidth={1} />
               <text x={n.width / 2} y={n.height / 2 + 5} textAnchor="middle" fontSize={13} fontFamily="Cormorant Garamond, serif" fill="var(--ink)">
                 {n.form}
               </text>

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { navigate } from '../lib/router';
-import { fetchMainDisplays } from '../lib/displays';
+import { fetchMainDisplays, syncMainDisplayTitles } from '../lib/displays';
 import GenealogyDisplay from './GenealogyDisplay';
 import LanguageEtymologyDisplay from './LanguageEtymologyDisplay';
 import type { Confidence, Display, Language, LanguageGenealogyEdge, LanguageOwnership, Lexeme } from '../types';
@@ -138,6 +138,7 @@ export default function LanguageView({ languageId, userId }: { languageId: strin
       setRenameError(err.code === '23505' ? 'That id is already taken — choose another.' : err.message);
       return;
     }
+    if (name !== language.name) await syncMainDisplayTitles(languageId, name);
     setRenameError('');
     reload();
   }
@@ -538,7 +539,7 @@ export default function LanguageView({ languageId, userId }: { languageId: strin
           <div className="section-label">Genealogy</div>
           <GenealogyDisplay language={language} parentEdges={parentEdges} display={mainDisplays.genealogy} canEdit={iCanGovern} />
           <button className="btn secondary" style={{ marginTop: '0.5rem' }} onClick={() => navigate(`/displays/${mainDisplays.genealogy!.id}`)}>
-            Open full display
+            Open display
           </button>
         </div>
       )}
@@ -548,7 +549,7 @@ export default function LanguageView({ languageId, userId }: { languageId: strin
           <div className="section-label">Etymology</div>
           <LanguageEtymologyDisplay display={mainDisplays.etymology} languageId={languageId} canEdit={iCanGovern} />
           <button className="btn secondary" style={{ marginTop: '0.5rem' }} onClick={() => navigate(`/displays/${mainDisplays.etymology!.id}`)}>
-            Open full display
+            Open display
           </button>
         </div>
       )}

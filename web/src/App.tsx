@@ -3,6 +3,8 @@ import { useRoute } from './lib/router';
 import Header from './components/Header';
 import BrowsePage from './views/BrowsePage';
 import CreateLanguageView from './views/CreateLanguageView';
+import CreateLexemeView from './views/CreateLexemeView';
+import CreateDisplayView from './views/CreateDisplayView';
 import LanguageView from './views/LanguageView';
 import LexemeView from './views/LexemeView';
 import UserProfileView from './views/UserProfileView';
@@ -39,6 +41,8 @@ export default function App() {
       <main className="main-panel plain">
         {route.view === 'browse' && <BrowsePage userId={userId} />}
         {route.view === 'create-language' && <CreateLanguageView userId={userId} />}
+        {route.view === 'create-lexeme' && <CreateLexemeView userId={userId} />}
+        {route.view === 'create-display' && <CreateDisplayView key={route.kind} kind={route.kind} userId={userId} />}
         {route.view === 'language' && <LanguageView key={route.id} languageId={route.id} userId={userId} />}
         {route.view === 'lexeme' && <LexemeView key={route.id} lexemeId={route.id} userId={userId} />}
         {route.view === 'user' && (

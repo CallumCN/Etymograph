@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { navigate } from '../lib/router';
 import Popup from '../components/Popup';
-import type { Display, Language, Profile } from '../types';
+import type { Display, Language, Lexeme, Profile } from '../types';
 
-type Tab = 'users' | 'languages' | 'displays';
+type Tab = 'users' | 'languages' | 'lexemes' | 'displays';
 type BandPanel = 'followedUsers' | 'lexicons' | 'savedLexicons' | 'displays' | 'savedDisplays' | null;
 
 interface Item {
@@ -45,6 +45,24 @@ export default function BrowsePage({ userId }: { userId: string }) {
             title: l.name,
             subtitle: `${l.is_constructed ? 'constructed' : 'natural'} · ${l.visibility}`,
             route: `/languages/${l.id}`,
+          }))
+        );
+      } else if (tab === 'lexemes') {
+        let q = supabase.from('lexemes').select('*').order('form').limit(60);
+        if (term) q = q.ilike('form', `%${term}%`);
+        const { data } = await q;
+        if (!active) return;
+        const langIds = [...new Set((data || []).map((w: Lexeme) => w.language_id))];
+        const { data: langs } = langIds.length
+          ? await supabase.from('languages').select('id,name').in('id', langIds)
+          : { data: [] as { id: string; name: string }[] };
+        const nameById = Object.fromEntries((langs || []).map((l) => [l.id, l.name]));
+        setItems(
+          (data || []).map((w: Lexeme) => ({
+            id: w.id,
+            title: w.form,
+            subtitle: `${nameById[w.language_id] || '…'}${w.gloss ? ' · ' + w.gloss : ''}`,
+            route: `/lexemes/${w.id}`,
           }))
         );
       } else if (tab === 'users') {
@@ -130,7 +148,7 @@ export default function BrowsePage({ userId }: { userId: string }) {
       </div>
 
       <div className="category-switch">
-        {(['users', 'languages', 'displays'] as Tab[]).map((t) => (
+        {(['users', 'languages', 'lexemes', 'displays'] as Tab[]).map((t) => (
           <span key={t} className={'category-tab' + (tab === t ? ' active' : '')} onClick={() => setTab(t)}>
             {t[0].toUpperCase() + t.slice(1)}
           </span>
@@ -143,6 +161,23 @@ export default function BrowsePage({ userId }: { userId: string }) {
         <div className="form-row" style={{ margin: '0.75rem 0' }}>
           <button className="btn secondary" onClick={() => navigate('/languages/new')}>
             + New language
+          </button>
+        </div>
+      )}
+      {tab === 'lexemes' && (
+        <div className="form-row" style={{ margin: '0.75rem 0' }}>
+          <button className="btn secondary" onClick={() => navigate('/lexemes/new')}>
+            + New lexeme
+          </button>
+        </div>
+      )}
+      {tab === 'displays' && (
+        <div className="form-row" style={{ margin: '0.75rem 0' }}>
+          <button className="btn secondary" onClick={() => navigate('/displays/new/genealogy')}>
+            + New genealogy display
+          </button>
+          <button className="btn secondary" onClick={() => navigate('/displays/new/etymology')}>
+            + New etymology display
           </button>
         </div>
       )}
