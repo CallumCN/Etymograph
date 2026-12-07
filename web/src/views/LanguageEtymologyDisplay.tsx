@@ -64,6 +64,16 @@ const TOP_PAD = 30;
 const VIEW_W = 800;
 const VIEW_H = 460;
 
+// Every node's y must land on this same grid (base + a whole multiple of
+// ROW_HEIGHT) — depth 0 sits at BASE_Y by construction (see defaultY below),
+// so snapping anything, saved or dragged, against BASE_Y keeps every node's
+// row aligned to the same set of levels instead of each node snapping
+// relative to wherever it happened to start.
+const BASE_Y = TOP_PAD + NODE_HEIGHT / 2;
+function snapToGrid(y: number) {
+  return BASE_Y + Math.round((y - BASE_Y) / ROW_HEIGHT) * ROW_HEIGHT;
+}
+
 // The language-wide aggregate etymology display, rendered the way the
 // original app's "fluvial" view did it: words are text-fit boxes laid out
 // by generation (root ancestors at top), connected by flowing bands whose
@@ -98,7 +108,6 @@ export default function LanguageEtymologyDisplay({
     id: string;
     offsetX: number;
     offsetY: number;
-    startY: number;
     snapshot: Map<string, { x: number; y: number }>;
     moved: boolean;
   } | null>(null);
@@ -232,7 +241,7 @@ export default function LanguageEtymologyDisplay({
     const built: GraphNode[] = rawNodes.map((n) => {
       const saved = savedPositions[n.id];
       const defaultX = xById.get(n.id)!;
-      const defaultY = TOP_PAD + depthById.get(n.id)! * ROW_HEIGHT + NODE_HEIGHT / 2;
+      const defaultY = BASE_Y + depthById.get(n.id)! * ROW_HEIGHT;
       return {
         id: n.id,
         form: n.form,
@@ -241,7 +250,11 @@ export default function LanguageEtymologyDisplay({
         width: widthById[n.id],
         height: NODE_HEIGHT,
         x: saved ? saved.x : defaultX,
-        y: saved ? saved.y : defaultY,
+        // Re-snap a saved y to the shared grid — older saved positions were
+        // snapped relative to each node's own drag-start position rather
+        // than to a common base, so they can otherwise sit at a level no
+        // other node shares.
+        y: saved ? snapToGrid(saved.y) : defaultY,
       };
     });
 
@@ -276,7 +289,7 @@ export default function LanguageEtymologyDisplay({
     }
     const w = toWorld(e.clientX, e.clientY);
     const snapshot = new Map(nodes.filter((x) => x.id !== n.id).map((x) => [x.id, { x: x.x, y: x.y }]));
-    dragRef.current = { id: n.id, offsetX: w.x - n.x, offsetY: w.y - n.y, startY: n.y, snapshot, moved: false };
+    dragRef.current = { id: n.id, offsetX: w.x - n.x, offsetY: w.y - n.y, snapshot, moved: false };
   }
 
   function onBackgroundDown(e: React.MouseEvent) {
@@ -284,10 +297,12 @@ export default function LanguageEtymologyDisplay({
   }
 
   // Mirrors the original's drag preview: X follows the cursor freely, Y
-  // snaps to the nearest full row relative to where the node started. Every
-  // frame resets every OTHER node to its drag-start position before
-  // re-applying cascades for the node's CURRENT y — so cascades never
-  // accumulate across frames, and moving back undoes them cleanly.
+  // snaps to the nearest full row on the shared grid (not relative to where
+  // the node started — that would let each node drift to its own offset
+  // instead of a level every node shares). Every frame resets every OTHER
+  // node to its drag-start position before re-applying cascades for the
+  // node's CURRENT y — so cascades never accumulate across frames, and
+  // moving back undoes them cleanly.
   function onSvgMouseMove(e: React.MouseEvent<SVGSVGElement>) {
     if (dragRef.current) {
       const d = dragRef.current;
@@ -295,7 +310,7 @@ export default function LanguageEtymologyDisplay({
       const w = toWorld(e.clientX, e.clientY);
       const newX = w.x - d.offsetX;
       const unsnappedY = w.y - d.offsetY;
-      const newY = d.startY + Math.round((unsnappedY - d.startY) / ROW_HEIGHT) * ROW_HEIGHT;
+      const newY = snapToGrid(unsnappedY);
 
       const working = new Map(d.snapshot);
       working.set(d.id, { x: newX, y: newY });
